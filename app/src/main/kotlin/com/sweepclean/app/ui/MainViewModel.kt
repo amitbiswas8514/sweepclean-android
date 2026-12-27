@@ -6,6 +6,7 @@ import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sweepclean.app.data.model.BinItem
+import com.sweepclean.app.data.model.DuplicateGroup
 import com.sweepclean.app.data.model.FileCategory
 import com.sweepclean.app.data.model.GalleryPhoto
 import com.sweepclean.app.data.model.SortOption
@@ -42,6 +43,8 @@ data class MainUiState(
     val stats: StorageStats = StorageStats(),
     val allFiles: List<StorageFile> = emptyList(),
     val rootTree: TreeNode? = null,
+    val duplicateGroups: List<DuplicateGroup> = emptyList(),
+    val emptyFolders: List<String> = emptyList(),
     // Category sorter state
     val selectedCategory: FileCategory = FileCategory.PDF,
     val sortOption: SortOption = SortOption.SIZE_DESC,
@@ -161,7 +164,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isScanning = false,
                     stats = result.stats,
                     allFiles = result.allFiles,
-                    rootTree = result.rootTree
+                    rootTree = result.rootTree,
+                    duplicateGroups = result.duplicateGroups,
+                    emptyFolders = result.emptyFolders
                 )
             }
         }
@@ -204,6 +209,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearFileSelection() {
         _uiState.update { it.copy(selectedFileIds = emptySet()) }
+    }
+
+    fun selectAllFilteredFiles() {
+        _uiState.update { state ->
+            val allIds = state.filteredFiles.mapTo(mutableSetOf()) { it.id }
+            val next = if (state.selectedFileIds.size == allIds.size && allIds.isNotEmpty()) {
+                emptySet()
+            } else {
+                allIds
+            }
+            state.copy(selectedFileIds = next)
+        }
+    }
+
+    fun binDuplicateKeepNewest(group: DuplicateGroup) {
+        val extras = group.files.sortedByDescending { it.lastModifiedMs }.drop(1)
+        if (extras.isEmpty()) return
+        addFilesToBin(extras)
+    }
+
+    fun binAllDuplicatesKeepNewest() {
+        val binned = _uiState.value.binnedPaths
+        val extras = _uiState.value.duplicateGroups.flatMap { group ->
+            group.files
+                .filter { it.path !in binned }
+                .sortedByDescending { it.lastModifiedMs }
+                .drop(1)
+        }
+        if (extras.isEmpty()) {
+            emitMessage("No duplicate extras left to bin")
+            return
+        }
+        addFilesToBin(extras)
+    }
+
+    fun cleanEmptyFolders() {
+        val folders = _uiState.value.emptyFolders
+        if (folders.isEmpty()) {
+            emitMessage("No empty folders found")
+            return
+        }
+        viewModelScope.launch {
+            val deleted = scanner.deleteEmptyFolders(folders)
+            emitMessage("Removed $deleted empty folder(s)")
+            scanStorage()
+        }
     }
 
     fun moveSelectedFilesToBin() {

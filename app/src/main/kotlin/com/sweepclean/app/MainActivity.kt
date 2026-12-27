@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -41,9 +42,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sweepclean.app.data.util.FormatUtils
 import com.sweepclean.app.ui.MainViewModel
@@ -51,6 +52,7 @@ import com.sweepclean.app.ui.UiEvent
 import com.sweepclean.app.ui.screens.BinScreen
 import com.sweepclean.app.ui.screens.CategorySorterScreen
 import com.sweepclean.app.ui.screens.DashboardScreen
+import com.sweepclean.app.ui.screens.DuplicatesScreen
 import com.sweepclean.app.ui.screens.SizeMapScreen
 import com.sweepclean.app.ui.screens.SwipeCleanerScreen
 import com.sweepclean.app.ui.screens.TreeExplorerScreen
@@ -63,6 +65,8 @@ private enum class AppDestination(val label: String, val icon: ImageVector) {
     FILES("Types", Icons.Rounded.FolderCopy),
     BIN("Bin", Icons.Rounded.DeleteOutline)
 }
+
+private enum class OverlayScreen { NONE, SIZE_MAP, DUPLICATES }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,7 +89,15 @@ private fun SweepCleanApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeTab by remember { mutableStateOf(AppDestination.HOME) }
-    var showSizeMapOverlay by remember { mutableStateOf(false) }
+    var activeOverlay by remember { mutableStateOf(OverlayScreen.NONE) }
+
+    // Smart Back navigation: overlays close first, non-Home tabs return to Home
+    BackHandler(enabled = activeOverlay != OverlayScreen.NONE || activeTab != AppDestination.HOME) {
+        when {
+            activeOverlay != OverlayScreen.NONE -> activeOverlay = OverlayScreen.NONE
+            activeTab != AppDestination.HOME -> activeTab = AppDestination.HOME
+        }
+    }
 
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -153,11 +165,11 @@ private fun SweepCleanApp(
         bottomBar = {
             NavigationBar {
                 AppDestination.entries.forEach { dest ->
-                    val isSelected = activeTab == dest && !showSizeMapOverlay
+                    val isSelected = activeTab == dest && activeOverlay == OverlayScreen.NONE
                     NavigationBarItem(
                         selected = isSelected,
                         onClick = {
-                            showSizeMapOverlay = false
+                            activeOverlay = OverlayScreen.NONE
                             activeTab = dest
                         },
                         icon = {
@@ -188,14 +200,23 @@ private fun SweepCleanApp(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (showSizeMapOverlay) {
-                SizeMapScreen(
+            when (activeOverlay) {
+                OverlayScreen.SIZE_MAP -> SizeMapScreen(
                     state = state,
+                    onBack = { activeOverlay = OverlayScreen.NONE },
                     onMoveFileToBin = viewModel::moveNodeToBin,
                     onRequestScan = viewModel::scanStorage
                 )
-            } else {
-                Crossfade(targetState = activeTab, label = "screenCrossfade") { tab ->
+
+                OverlayScreen.DUPLICATES -> DuplicatesScreen(
+                    state = state,
+                    onBack = { activeOverlay = OverlayScreen.NONE },
+                    onBinGroupExtras = viewModel::binDuplicateKeepNewest,
+                    onBinAllExtras = viewModel::binAllDuplicatesKeepNewest,
+                    onMoveSingleToBin = viewModel::moveFileToBin
+                )
+
+                OverlayScreen.NONE -> Crossfade(targetState = activeTab, label = "screenCrossfade") { tab ->
                     when (tab) {
                         AppDestination.HOME -> DashboardScreen(
                             state = state,
@@ -204,7 +225,9 @@ private fun SweepCleanApp(
                             onRescan = viewModel::scanStorage,
                             onOpenSwipe = { activeTab = AppDestination.SWIPE },
                             onOpenTree = { activeTab = AppDestination.TREE },
-                            onOpenSizeMap = { showSizeMapOverlay = true },
+                            onOpenSizeMap = { activeOverlay = OverlayScreen.SIZE_MAP },
+                            onOpenDuplicates = { activeOverlay = OverlayScreen.DUPLICATES },
+                            onCleanEmptyFolders = viewModel::cleanEmptyFolders,
                             onOpenCategory = { cat ->
                                 viewModel.selectCategory(cat)
                                 activeTab = AppDestination.FILES
@@ -215,7 +238,7 @@ private fun SweepCleanApp(
                         AppDestination.TREE -> TreeExplorerScreen(
                             state = state,
                             onMoveFileToBin = viewModel::moveNodeToBin,
-                            onOpenSizeMap = { showSizeMapOverlay = true },
+                            onOpenSizeMap = { activeOverlay = OverlayScreen.SIZE_MAP },
                             onRequestScan = viewModel::scanStorage
                         )
 
@@ -236,6 +259,7 @@ private fun SweepCleanApp(
                             onSelectSort = viewModel::selectSortOption,
                             onSearchChange = viewModel::updateSearchQuery,
                             onToggleSelect = viewModel::toggleFileSelection,
+                            onSelectAll = viewModel::selectAllFilteredFiles,
                             onClearSelection = viewModel::clearFileSelection,
                             onMoveSelectedToBin = viewModel::moveSelectedFilesToBin,
                             onMoveSingleToBin = viewModel::moveFileToBin

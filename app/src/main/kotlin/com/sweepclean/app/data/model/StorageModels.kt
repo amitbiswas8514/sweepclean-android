@@ -118,6 +118,15 @@ data class CategorySummary(
     val fileCount: Int
 )
 
+data class DuplicateGroup(
+    val hash: String,
+    val sizeBytes: Long,
+    val files: List<StorageFile>
+) {
+    val reclaimableBytes: Long
+        get() = if (files.size > 1) sizeBytes * (files.size - 1) else 0L
+}
+
 data class StorageStats(
     val totalBytes: Long = 0L,
     val usedBytes: Long = 0L,
@@ -129,6 +138,9 @@ data class StorageStats(
     val apkBytes: Long = 0L,
     val pdfCount: Int = 0,
     val pdfBytes: Long = 0L,
+    val duplicateGroupsCount: Int = 0,
+    val duplicateReclaimableBytes: Long = 0L,
+    val emptyFoldersCount: Int = 0,
     val scannedFileCount: Int = 0,
     val isPartialMediaStoreScan: Boolean = false
 ) {

@@ -1,5 +1,6 @@
 package com.sweepclean.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -72,6 +73,11 @@ fun TreeExplorerScreen(
     }
 
     val currentNode = navStack.lastOrNull() ?: state.rootTree
+
+    // Intercept system back button to navigate up folder tree before leaving screen
+    BackHandler(enabled = navStack.size > 1) {
+        navStack.removeAt(navStack.lastIndex)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Header bar

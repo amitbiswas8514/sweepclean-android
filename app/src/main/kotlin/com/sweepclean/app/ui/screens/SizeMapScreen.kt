@@ -1,5 +1,6 @@
 package com.sweepclean.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,10 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -63,12 +64,23 @@ import com.sweepclean.app.ui.theme.CoralBin
 @Composable
 fun SizeMapScreen(
     state: MainUiState,
+    onBack: () -> Unit,
     onMoveFileToBin: (TreeNode) -> Unit,
     onRequestScan: () -> Unit
 ) {
     val context = LocalContext.current
     val navStack = remember { mutableStateListOf<TreeNode>() }
     var selectedNode by remember { mutableStateOf<TreeNode?>(null) }
+
+    // Intercept system back: zoom out one folder level, else close Size Map
+    BackHandler {
+        if (navStack.size > 1) {
+            navStack.removeAt(navStack.lastIndex)
+            selectedNode = null
+        } else {
+            onBack()
+        }
+    }
 
     LaunchedEffect(state.rootTree) {
         val root = state.rootTree
@@ -91,16 +103,18 @@ fun SizeMapScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (navStack.size > 1) {
-                IconButton(onClick = {
+            IconButton(onClick = {
+                if (navStack.size > 1) {
                     navStack.removeAt(navStack.lastIndex)
                     selectedNode = null
-                }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Zoom out"
-                    )
+                } else {
+                    onBack()
                 }
+            }) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back"
+                )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -313,7 +327,7 @@ fun SizeMapScreen(
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Open")
                             }

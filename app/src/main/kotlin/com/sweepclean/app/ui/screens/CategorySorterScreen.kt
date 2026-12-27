@@ -1,5 +1,6 @@
 package com.sweepclean.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,10 +20,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,7 @@ fun CategorySorterScreen(
     onSelectSort: (SortOption) -> Unit,
     onSearchChange: (String) -> Unit,
     onToggleSelect: (String) -> Unit,
+    onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
     onMoveSelectedToBin: () -> Unit,
     onMoveSingleToBin: (StorageFile) -> Unit
@@ -67,6 +70,15 @@ fun CategorySorterScreen(
     val context = LocalContext.current
     val filtered = state.filteredFiles
     val totalFilteredSize = filtered.sumOf { it.sizeBytes }
+
+    // Clear multi-select or search on back press before leaving tab
+    BackHandler(enabled = state.selectedFileIds.isNotEmpty() || state.searchQuery.isNotEmpty()) {
+        if (state.selectedFileIds.isNotEmpty()) {
+            onClearSelection()
+        } else {
+            onSearchChange("")
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -88,6 +100,12 @@ fun CategorySorterScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (filtered.isNotEmpty()) {
+                    val allSelected = state.selectedFileIds.size == filtered.size
+                    TextButton(onClick = onSelectAll) {
+                        Text(if (allSelected) "Deselect All" else "Select All")
+                    }
                 }
             }
 
@@ -232,7 +250,7 @@ fun CategorySorterScreen(
                                     onClick = { FormatUtils.openFile(context, file.path, file.mediaStoreUri) }
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.OpenInNew,
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                         contentDescription = "Open file",
                                         modifier = Modifier.size(18.dp),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant

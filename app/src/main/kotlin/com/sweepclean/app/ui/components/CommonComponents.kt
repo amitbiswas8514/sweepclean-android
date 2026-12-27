@@ -20,13 +20,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
@@ -83,7 +83,7 @@ fun categoryIcon(category: FileCategory, isDirectory: Boolean = false): ImageVec
         FileCategory.ARCHIVE -> Icons.Rounded.FolderZip
         FileCategory.LARGE -> Icons.Rounded.WarningAmber
         FileCategory.ALL -> Icons.Rounded.Storage
-        FileCategory.OTHER -> Icons.Rounded.InsertDriveFile
+        FileCategory.OTHER -> Icons.AutoMirrored.Rounded.InsertDriveFile
     }
 }
 

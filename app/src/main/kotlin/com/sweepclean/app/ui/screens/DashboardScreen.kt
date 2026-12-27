@@ -24,6 +24,8 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -69,6 +71,8 @@ fun DashboardScreen(
     onOpenSwipe: () -> Unit,
     onOpenTree: () -> Unit,
     onOpenSizeMap: () -> Unit,
+    onOpenDuplicates: () -> Unit,
+    onCleanEmptyFolders: () -> Unit,
     onOpenCategory: (FileCategory) -> Unit,
     onOpenBin: () -> Unit
 ) {
@@ -339,6 +343,32 @@ fun DashboardScreen(
                         subtitle = "${state.stats.apkCount} • ${FormatUtils.formatBytes(state.stats.apkBytes)}",
                         accent = OrangeApk,
                         onClick = { onOpenCategory(FileCategory.APK) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickToolCard(
+                        icon = Icons.Rounded.ContentCopy,
+                        title = "Duplicates",
+                        subtitle = if (state.stats.duplicateGroupsCount > 0) {
+                            "${state.stats.duplicateGroupsCount} groups • ${FormatUtils.formatBytes(state.stats.duplicateReclaimableBytes)}"
+                        } else {
+                            "Find copies"
+                        },
+                        accent = AmberWarn,
+                        onClick = onOpenDuplicates,
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickToolCard(
+                        icon = Icons.Rounded.CleaningServices,
+                        title = "Empty Folders",
+                        subtitle = if (state.stats.emptyFoldersCount > 0) {
+                            "${state.stats.emptyFoldersCount} empty • Tap to clean"
+                        } else {
+                            "All clean"
+                        },
+                        accent = Color(0xFF14B8A6),
+                        onClick = onCleanEmptyFolders,
                         modifier = Modifier.weight(1f)
                     )
                 }

@@ -6,6 +6,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
 import com.sweepclean.app.data.model.CategorySummary
+import com.sweepclean.app.data.model.DuplicateGroup
 import com.sweepclean.app.data.model.FileCategory
 import com.sweepclean.app.data.model.StorageFile
 import com.sweepclean.app.data.model.StorageStats
@@ -14,11 +15,15 @@ import com.sweepclean.app.data.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.RandomAccessFile
+import java.security.MessageDigest
 
 data class FullScanResult(
     val stats: StorageStats,
     val allFiles: List<StorageFile>,
-    val rootTree: TreeNode
+    val rootTree: TreeNode,
+    val duplicateGroups: List<DuplicateGroup>,
+    val emptyFolders: List<String>
 )
 
 class StorageScanner(private val context: Context) {
@@ -29,11 +34,12 @@ class StorageScanner(private val context: Context) {
         val hasAllFiles = FormatUtils.hasAllFilesAccess()
 
         val allFiles = mutableListOf<StorageFile>()
+        val emptyFolders = mutableListOf<String>()
         val rootTree: TreeNode
 
         if (hasAllFiles) {
             val rootDir = Environment.getExternalStorageDirectory()
-            rootTree = scanDirectoryRecursive(rootDir, depth = 0, maxDepth = 6, collector = allFiles)
+            rootTree = scanDirectoryRecursive(rootDir, depth = 0, maxDepth = 6, collector = allFiles, emptyFolders = emptyFolders)
         } else {
             // Graceful fallback: index all accessible files via MediaStore & synthesize virtual folder tree
             val mediaFiles = queryMediaStoreFiles()
@@ -41,18 +47,24 @@ class StorageScanner(private val context: Context) {
             rootTree = buildVirtualTreeFromFiles(mediaFiles)
         }
 
+        val duplicateGroups = findDuplicateGroups(allFiles)
+
         val stats = computeStats(
             totalBytes = totalBytes,
             usedBytes = usedBytes,
             freeBytes = freeBytes,
             files = allFiles,
+            duplicateGroups = duplicateGroups,
+            emptyFoldersCount = emptyFolders.size,
             isPartial = !hasAllFiles
         )
 
         FullScanResult(
             stats = stats,
             allFiles = allFiles.sortedByDescending { it.sizeBytes },
-            rootTree = rootTree
+            rootTree = rootTree,
+            duplicateGroups = duplicateGroups,
+            emptyFolders = emptyFolders
         )
     }
 
@@ -71,13 +83,18 @@ class StorageScanner(private val context: Context) {
         dir: File,
         depth: Int,
         maxDepth: Int,
-        collector: MutableList<StorageFile>
+        collector: MutableList<StorageFile>,
+        emptyFolders: MutableList<String>
     ): TreeNode {
         val children = try {
             dir.listFiles()
         } catch (_: SecurityException) {
             null
         } ?: emptyArray()
+
+        if (depth > 0 && children.isEmpty() && !dir.name.startsWith(".") && !dir.absolutePath.contains("/Android/")) {
+            emptyFolders += dir.absolutePath
+        }
 
         val childNodes = mutableListOf<TreeNode>()
         var totalSize = 0L
@@ -90,7 +107,7 @@ class StorageScanner(private val context: Context) {
 
             if (child.isDirectory) {
                 if (depth < maxDepth) {
-                    val subNode = scanDirectoryRecursive(child, depth + 1, maxDepth, collector)
+                    val subNode = scanDirectoryRecursive(child, depth + 1, maxDepth, collector, emptyFolders)
                     if (subNode.sizeBytes > 0L || subNode.fileCount > 0) {
                         childNodes += subNode
                         totalSize += subNode.sizeBytes
@@ -267,11 +284,77 @@ class StorageScanner(private val context: Context) {
         )
     }
 
+    private fun findDuplicateGroups(files: List<StorageFile>): List<DuplicateGroup> {
+        // Filter candidates >= 10 KB to avoid trivial empty/tiny config matches
+        val bySize = files
+            .filter { it.sizeBytes >= 10_240L }
+            .groupBy { it.sizeBytes }
+            .filterValues { it.size > 1 }
+
+        val groups = mutableListOf<DuplicateGroup>()
+        for ((size, sameSizeFiles) in bySize) {
+            val hashed = sameSizeFiles
+                .mapNotNull { file ->
+                    val hash = quickPartialHash(file.path) ?: return@mapNotNull null
+                    hash to file
+                }
+                .groupBy({ it.first }, { it.second })
+                .filterValues { it.size > 1 }
+
+            for ((hash, dupFiles) in hashed) {
+                groups += DuplicateGroup(
+                    hash = hash,
+                    sizeBytes = size,
+                    files = dupFiles.sortedByDescending { it.lastModifiedMs }
+                )
+            }
+        }
+        return groups.sortedByDescending { it.reclaimableBytes }
+    }
+
+    private fun quickPartialHash(path: String): String? {
+        return try {
+            val file = File(path)
+            if (!file.exists() || !file.canRead()) return null
+            val digest = MessageDigest.getInstance("MD5")
+            val chunkSize = 64 * 1024
+            val buffer = ByteArray(chunkSize)
+            RandomAccessFile(file, "r").use { raf ->
+                val len = raf.length()
+                val firstRead = raf.read(buffer, 0, minOf(chunkSize.toLong(), len).toInt())
+                if (firstRead > 0) digest.update(buffer, 0, firstRead)
+                if (len > chunkSize * 2L) {
+                    raf.seek(len - chunkSize)
+                    val lastRead = raf.read(buffer, 0, chunkSize)
+                    if (lastRead > 0) digest.update(buffer, 0, lastRead)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun deleteEmptyFolders(paths: List<String>): Int = withContext(Dispatchers.IO) {
+        var deleted = 0
+        paths.sortedByDescending { it.length }.forEach { path ->
+            val dir = File(path)
+            if (dir.exists() && dir.isDirectory && dir.listFiles().isNullOrEmpty()) {
+                if (runCatching { dir.delete() }.getOrDefault(false)) {
+                    deleted += 1
+                }
+            }
+        }
+        deleted
+    }
+
     private fun computeStats(
         totalBytes: Long,
         usedBytes: Long,
         freeBytes: Long,
         files: List<StorageFile>,
+        duplicateGroups: List<DuplicateGroup>,
+        emptyFoldersCount: Int,
         isPartial: Boolean
     ): StorageStats {
         val byCat = files.groupBy { it.category }
@@ -300,6 +383,9 @@ class StorageScanner(private val context: Context) {
             apkBytes = apks.sumOf { it.sizeBytes },
             pdfCount = pdfs.size,
             pdfBytes = pdfs.sumOf { it.sizeBytes },
+            duplicateGroupsCount = duplicateGroups.size,
+            duplicateReclaimableBytes = duplicateGroups.sumOf { it.reclaimableBytes },
+            emptyFoldersCount = emptyFoldersCount,
             scannedFileCount = files.size,
             isPartialMediaStoreScan = isPartial
         )
