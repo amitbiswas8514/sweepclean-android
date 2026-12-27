@@ -12,9 +12,12 @@ import com.sweepclean.app.data.model.GalleryPhoto
 import com.sweepclean.app.data.model.SortOption
 import com.sweepclean.app.data.model.StorageFile
 import com.sweepclean.app.data.model.StorageStats
+import com.sweepclean.app.data.model.SwipeItem
+import com.sweepclean.app.data.model.SwipeMediaType
 import com.sweepclean.app.data.model.TreeNode
 import com.sweepclean.app.data.repository.BinRepository
 import com.sweepclean.app.data.repository.GalleryRepository
+import com.sweepclean.app.data.repository.ReviewHistoryRepository
 import com.sweepclean.app.data.repository.StorageScanner
 import com.sweepclean.app.data.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
@@ -27,11 +30,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 enum class SwipeAction { KEEP, BIN }
 
 data class SwipeRecord(
-    val photo: GalleryPhoto,
+    val item: SwipeItem,
     val action: SwipeAction
 )
 
@@ -50,10 +54,14 @@ data class MainUiState(
     val sortOption: SortOption = SortOption.SIZE_DESC,
     val searchQuery: String = "",
     val selectedFileIds: Set<String> = emptySet(),
-    // Gallery swiper state
+    // Multi-media Swiper state (Photos, Videos, Audio, PDFs)
     val allPhotos: List<GalleryPhoto> = emptyList(),
-    val selectedBucket: String = "All Photos",
-    val keptPhotoIds: Set<Long> = emptySet(),
+    val selectedSwipeType: SwipeMediaType = SwipeMediaType.PHOTO,
+    val selectedSwipeFolder: String = "All",
+    val swipeSortOption: SortOption = SortOption.DATE_DESC,
+    val autoPlayEnabled: Boolean = true,
+    val isVideoMuted: Boolean = false,
+    val seenIdsByType: Map<SwipeMediaType, Set<String>> = emptyMap(),
     val swipeHistory: List<SwipeRecord> = emptyList(),
     val sessionBinnedBytes: Long = 0L,
     // Bin state
@@ -85,32 +93,124 @@ data class MainUiState(
                     file.path.lowercase().contains(query)
                 matchesCat && matchesQuery
             }
-            return when (sortOption) {
-                SortOption.SIZE_DESC -> base.sortedByDescending { it.sizeBytes }
-                SortOption.SIZE_ASC -> base.sortedBy { it.sizeBytes }
-                SortOption.DATE_DESC -> base.sortedByDescending { it.lastModifiedMs }
-                SortOption.DATE_ASC -> base.sortedBy { it.lastModifiedMs }
-                SortOption.NAME_ASC -> base.sortedBy { it.name.lowercase() }
-            }
+            return sortStorageFiles(base, sortOption)
         }
 
-    val availableBuckets: List<String>
+    private fun rawItemsForType(type: SwipeMediaType): List<SwipeItem> {
+        return when (type) {
+            SwipeMediaType.PHOTO -> allPhotos.map { p ->
+                SwipeItem(
+                    id = "photo_${p.id}",
+                    type = SwipeMediaType.PHOTO,
+                    name = p.name,
+                    path = p.path,
+                    mediaStoreUri = p.uriString,
+                    folderName = p.bucketName.ifBlank { "Other" },
+                    sizeBytes = p.sizeBytes,
+                    dateMs = p.dateTakenMs,
+                    width = p.width,
+                    height = p.height
+                )
+            }
+            SwipeMediaType.VIDEO -> allFiles
+                .filter { it.category == FileCategory.VIDEO }
+                .map { f ->
+                    SwipeItem(
+                        id = "video_${f.path}",
+                        type = SwipeMediaType.VIDEO,
+                        name = f.name,
+                        path = f.path,
+                        mediaStoreUri = f.mediaStoreUri,
+                        folderName = File(f.path).parentFile?.name ?: "Videos",
+                        sizeBytes = f.sizeBytes,
+                        dateMs = f.lastModifiedMs
+                    )
+                }
+            SwipeMediaType.AUDIO -> allFiles
+                .filter { it.category == FileCategory.AUDIO }
+                .map { f ->
+                    SwipeItem(
+                        id = "audio_${f.path}",
+                        type = SwipeMediaType.AUDIO,
+                        name = f.name,
+                        path = f.path,
+                        mediaStoreUri = f.mediaStoreUri,
+                        folderName = File(f.path).parentFile?.name ?: "Audio",
+                        sizeBytes = f.sizeBytes,
+                        dateMs = f.lastModifiedMs
+                    )
+                }
+            SwipeMediaType.PDF -> allFiles
+                .filter { it.category == FileCategory.PDF }
+                .map { f ->
+                    SwipeItem(
+                        id = "pdf_${f.path}",
+                        type = SwipeMediaType.PDF,
+                        name = f.name,
+                        path = f.path,
+                        mediaStoreUri = f.mediaStoreUri,
+                        folderName = File(f.path).parentFile?.name ?: "PDFs",
+                        sizeBytes = f.sizeBytes,
+                        dateMs = f.lastModifiedMs
+                    )
+                }
+        }
+    }
+
+    fun seenCountFor(type: SwipeMediaType): Int {
+        return seenIdsByType[type]?.size ?: 0
+    }
+
+    val availableSwipeFolders: List<String>
         get() {
-            val buckets = allPhotos
-                .map { it.bucketName }
+            val folders = rawItemsForType(selectedSwipeType)
+                .map { it.folderName }
                 .distinct()
                 .sorted()
-            return listOf("All Photos") + buckets
+            return listOf("All") + folders
         }
 
-    val swipeQueue: List<GalleryPhoto>
+    val swipeQueue: List<SwipeItem>
         get() {
-            val binned = binnedUris
-            return allPhotos.filter { photo ->
-                val matchesBucket = selectedBucket == "All Photos" || photo.bucketName == selectedBucket
-                matchesBucket && photo.id !in keptPhotoIds && photo.uriString !in binned
+            val seenIds = seenIdsByType[selectedSwipeType].orEmpty()
+            val binnedP = binnedPaths
+            val binnedU = binnedUris
+            val filtered = rawItemsForType(selectedSwipeType).filter { item ->
+                val matchesFolder = selectedSwipeFolder == "All" || item.folderName == selectedSwipeFolder
+                val notSeen = item.id !in seenIds
+                val notBinned = (item.path.isBlank() || item.path !in binnedP) &&
+                    (item.mediaStoreUri == null || item.mediaStoreUri !in binnedU)
+                matchesFolder && notSeen && notBinned
+            }
+            return when (swipeSortOption) {
+                SortOption.SIZE_DESC -> filtered.sortedByDescending { it.sizeBytes }
+                SortOption.SIZE_ASC -> filtered.sortedBy { it.sizeBytes }
+                SortOption.DATE_DESC -> filtered.sortedByDescending { it.dateMs }
+                SortOption.DATE_ASC -> filtered.sortedBy { it.dateMs }
+                SortOption.NAME_ASC -> filtered.sortedBy { it.name.lowercase() }
             }
         }
+
+    fun swipeRemainingCount(type: SwipeMediaType): Int {
+        val seenIds = seenIdsByType[type].orEmpty()
+        val binnedP = binnedPaths
+        val binnedU = binnedUris
+        return rawItemsForType(type).count { item ->
+            item.id !in seenIds &&
+                (item.path.isBlank() || item.path !in binnedP) &&
+                (item.mediaStoreUri == null || item.mediaStoreUri !in binnedU)
+        }
+    }
+
+    private fun sortStorageFiles(list: List<StorageFile>, option: SortOption): List<StorageFile> {
+        return when (option) {
+            SortOption.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
+            SortOption.SIZE_ASC -> list.sortedBy { it.sizeBytes }
+            SortOption.DATE_DESC -> list.sortedByDescending { it.lastModifiedMs }
+            SortOption.DATE_ASC -> list.sortedBy { it.lastModifiedMs }
+            SortOption.NAME_ASC -> list.sortedBy { it.name.lowercase() }
+        }
+    }
 }
 
 sealed class UiEvent {
@@ -123,6 +223,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val scanner = StorageScanner(application)
     private val galleryRepo = GalleryRepository(application)
     private val binRepo = BinRepository(application)
+    private val reviewRepo = ReviewHistoryRepository(application)
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -134,7 +235,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         val savedBin = binRepo.loadBinItems()
-        _uiState.update { it.copy(binItems = savedBin) }
+        val savedSeen = reviewRepo.loadAllSeenIds()
+        _uiState.update { it.copy(binItems = savedBin, seenIdsByType = savedSeen) }
         refreshPermissionsAndScan()
     }
 
@@ -306,41 +408,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         emitMessage("Moved ${newItems.size} item(s) to bin (${FormatUtils.formatBytes(addedBytes)})")
     }
 
-    // --- Gallery Tinder Swipe controls ---
-    fun selectBucket(bucket: String) {
-        _uiState.update { it.copy(selectedBucket = bucket) }
+    // --- Multi-Media Tinder Swipe controls ---
+    fun selectSwipeType(type: SwipeMediaType) {
+        _uiState.update { it.copy(selectedSwipeType = type, selectedSwipeFolder = "All") }
     }
 
-    fun swipeRightKeep(photo: GalleryPhoto) {
+    fun selectSwipeFolder(folder: String) {
+        _uiState.update { it.copy(selectedSwipeFolder = folder) }
+    }
+
+    fun selectSwipeSortOption(option: SortOption) {
+        _uiState.update { it.copy(swipeSortOption = option) }
+    }
+
+    fun toggleAutoPlay() {
+        _uiState.update { it.copy(autoPlayEnabled = !it.autoPlayEnabled) }
+    }
+
+    fun toggleVideoMute() {
+        _uiState.update { it.copy(isVideoMuted = !it.isVideoMuted) }
+    }
+
+    fun swipeRightKeep(item: SwipeItem) {
+        reviewRepo.markSeen(item.type, item.id)
         _uiState.update { state ->
+            val currentMap = state.seenIdsByType.toMutableMap()
+            val updatedSet = currentMap[item.type].orEmpty() + item.id
+            currentMap[item.type] = updatedSet
             state.copy(
-                keptPhotoIds = state.keptPhotoIds + photo.id,
-                swipeHistory = state.swipeHistory + SwipeRecord(photo, SwipeAction.KEEP)
+                seenIdsByType = currentMap,
+                swipeHistory = state.swipeHistory + SwipeRecord(item, SwipeAction.KEEP)
             )
         }
     }
 
-    fun swipeLeftBin(photo: GalleryPhoto) {
+    fun swipeLeftBin(item: SwipeItem) {
         val current = _uiState.value.binItems
-        if (current.any { it.mediaStoreUri == photo.uriString || (photo.path.isNotBlank() && it.path == photo.path) }) {
-            return
+        val alreadyBinned = current.any {
+            (item.mediaStoreUri != null && it.mediaStoreUri == item.mediaStoreUri) ||
+                (item.path.isNotBlank() && it.path == item.path)
         }
-        val binItem = BinItem(
-            id = "img_${photo.id}",
-            name = photo.name,
-            path = photo.path,
-            sizeBytes = photo.sizeBytes,
-            mediaStoreUri = photo.uriString,
-            isImage = true,
-            category = FileCategory.IMAGE
-        )
-        val updated = listOf(binItem) + current
-        binRepo.saveBinItems(updated)
+        reviewRepo.markSeen(item.type, item.id)
+
+        val updatedBin = if (!alreadyBinned) {
+            val binItem = BinItem(
+                id = item.id,
+                name = item.name,
+                path = item.path,
+                sizeBytes = item.sizeBytes,
+                mediaStoreUri = item.mediaStoreUri,
+                isImage = item.type == SwipeMediaType.PHOTO,
+                category = item.category
+            )
+            listOf(binItem) + current
+        } else {
+            current
+        }
+
+        if (!alreadyBinned) {
+            binRepo.saveBinItems(updatedBin)
+        }
+
         _uiState.update { state ->
+            val currentMap = state.seenIdsByType.toMutableMap()
+            currentMap[item.type] = currentMap[item.type].orEmpty() + item.id
             state.copy(
-                binItems = updated,
-                swipeHistory = state.swipeHistory + SwipeRecord(photo, SwipeAction.BIN),
-                sessionBinnedBytes = state.sessionBinnedBytes + photo.sizeBytes
+                binItems = updatedBin,
+                seenIdsByType = currentMap,
+                swipeHistory = state.swipeHistory + SwipeRecord(item, SwipeAction.BIN),
+                sessionBinnedBytes = state.sessionBinnedBytes + (if (!alreadyBinned) item.sizeBytes else 0L)
             )
         }
     }
@@ -349,39 +485,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val last = state.swipeHistory.lastOrNull() ?: return
         val updatedHistory = state.swipeHistory.dropLast(1)
+        reviewRepo.unmarkSeen(last.item.type, last.item.id)
+
+        val updatedSeenMap = state.seenIdsByType.toMutableMap()
+        updatedSeenMap[last.item.type] = updatedSeenMap[last.item.type].orEmpty() - last.item.id
 
         if (last.action == SwipeAction.KEEP) {
             _uiState.update {
                 it.copy(
-                    keptPhotoIds = it.keptPhotoIds - last.photo.id,
+                    seenIdsByType = updatedSeenMap,
                     swipeHistory = updatedHistory
                 )
             }
         } else {
             val updatedBin = state.binItems.filterNot {
-                it.id == "img_${last.photo.id}" || it.mediaStoreUri == last.photo.uriString
+                it.id == last.item.id ||
+                    (last.item.mediaStoreUri != null && it.mediaStoreUri == last.item.mediaStoreUri)
             }
             binRepo.saveBinItems(updatedBin)
             _uiState.update {
                 it.copy(
                     binItems = updatedBin,
+                    seenIdsByType = updatedSeenMap,
                     swipeHistory = updatedHistory,
-                    sessionBinnedBytes = (it.sessionBinnedBytes - last.photo.sizeBytes).coerceAtLeast(0L)
+                    sessionBinnedBytes = (it.sessionBinnedBytes - last.item.sizeBytes).coerceAtLeast(0L)
                 )
             }
         }
         emitMessage("Undid last swipe")
     }
 
-    fun resetKeptSession() {
-        _uiState.update { it.copy(keptPhotoIds = emptySet(), swipeHistory = emptyList(), sessionBinnedBytes = 0L) }
+    fun resetSeenForCurrentType() {
+        val type = _uiState.value.selectedSwipeType
+        reviewRepo.clearSeen(type)
+        _uiState.update { state ->
+            val updatedMap = state.seenIdsByType.toMutableMap()
+            updatedMap[type] = emptySet()
+            state.copy(
+                seenIdsByType = updatedMap,
+                swipeHistory = state.swipeHistory.filterNot { it.item.type == type }
+            )
+        }
+        emitMessage("Reset seen record for ${type.label}")
     }
 
     // --- Bin controls ---
     fun restoreBinItem(item: BinItem) {
         val updated = _uiState.value.binItems.filterNot { it.id == item.id }
         binRepo.saveBinItems(updated)
-        _uiState.update { it.copy(binItems = updated) }
+        // Also remove from seen record so restored items can be reviewed again
+        val type = when (item.category) {
+            FileCategory.IMAGE -> SwipeMediaType.PHOTO
+            FileCategory.VIDEO -> SwipeMediaType.VIDEO
+            FileCategory.AUDIO -> SwipeMediaType.AUDIO
+            FileCategory.PDF -> SwipeMediaType.PDF
+            else -> null
+        }
+        if (type != null) {
+            reviewRepo.unmarkSeen(type, item.id)
+        }
+        _uiState.update { state ->
+            val updatedSeenMap = state.seenIdsByType.toMutableMap()
+            if (type != null) {
+                updatedSeenMap[type] = updatedSeenMap[type].orEmpty() - item.id
+            }
+            state.copy(binItems = updated, seenIdsByType = updatedSeenMap)
+        }
         emitMessage("Restored ${item.name}")
     }
 
@@ -403,7 +572,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 binRepo.deleteItemsDirectly(items)
             }
 
-            // Enrich any items that still couldn't be deleted directly with MediaStore URIs
             val remainingAfterDirect = items.filterNot { it.id in deletedIds }
             val resolvedConsentUris = consentUris.toMutableList()
             if (consentUris.isEmpty() && remainingAfterDirect.isNotEmpty()) {

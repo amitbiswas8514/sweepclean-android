@@ -52,6 +52,34 @@ enum class SortOption(val label: String) {
     NAME_ASC("Name A–Z")
 }
 
+enum class SwipeMediaType(val label: String) {
+    PHOTO("Photos"),
+    VIDEO("Videos"),
+    AUDIO("Audio"),
+    PDF("PDF")
+}
+
+data class SwipeItem(
+    val id: String,
+    val type: SwipeMediaType,
+    val name: String,
+    val path: String,
+    val mediaStoreUri: String?,
+    val folderName: String,
+    val sizeBytes: Long,
+    val dateMs: Long,
+    val width: Int = 0,
+    val height: Int = 0
+) {
+    val category: FileCategory
+        get() = when (type) {
+            SwipeMediaType.PHOTO -> FileCategory.IMAGE
+            SwipeMediaType.VIDEO -> FileCategory.VIDEO
+            SwipeMediaType.AUDIO -> FileCategory.AUDIO
+            SwipeMediaType.PDF -> FileCategory.PDF
+        }
+}
+
 data class StorageFile(
     val id: String,
     val name: String,

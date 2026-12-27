@@ -244,11 +244,15 @@ private fun SweepCleanApp(
 
                         AppDestination.SWIPE -> SwipeCleanerScreen(
                             state = state,
-                            onSelectBucket = viewModel::selectBucket,
+                            onSelectType = viewModel::selectSwipeType,
+                            onSelectFolder = viewModel::selectSwipeFolder,
+                            onSelectSort = viewModel::selectSwipeSortOption,
+                            onToggleAutoPlay = viewModel::toggleAutoPlay,
+                            onToggleMute = viewModel::toggleVideoMute,
                             onSwipeRightKeep = viewModel::swipeRightKeep,
                             onSwipeLeftBin = viewModel::swipeLeftBin,
                             onUndo = viewModel::undoLastSwipe,
-                            onResetSession = viewModel::resetKeptSession,
+                            onResetSeenForType = viewModel::resetSeenForCurrentType,
                             onOpenBin = { activeTab = AppDestination.BIN },
                             onRequestMediaPermission = requestMedia
                         )

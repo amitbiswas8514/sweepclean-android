@@ -9,7 +9,7 @@ Created by **[@decode_with_amit](https://www.instagram.com/decode_with_amit/)** 
 - **Files Tree Size Explorer**: Recursive directory tree with computed folder sizes, breadcrumbs, proportional size bars, and one-tap open / move-to-bin actions.
 - **Interactive Size Map (Treemap)**: Custom Compose `Canvas` squarified treemap to visualize storage consumption and zoom into subfolders.
 - **Sort & Filter by File Type**: Dedicated filtering for **PDF, APK, Videos, Images, Audio, Docs, Archives, Large >50 MB, Other**, plus search, sorting (Largest, Smallest, Newest, Oldest, Name A–Z), and multi-select batch move-to-bin.
-- **Tinder-style Gallery Photo Cleaner**: Swipe **right to keep** and **left to move to bin**, with smooth physics-based drag animations, KEEP/BIN stamps, album filter chips, Undo stack, and session MB saved counter.
+- **Multi-Media Tinder Swiper (Photos, Videos, Audio, PDFs)**: Swipe **right to keep** and **left to move to bin**, with **auto-play** looping video previews (mute/pause controls), **auto-play** audio player (equalizer animation + seek slider), live **PDF page 1 preview** (with page count), **Sort By** dropdown (Largest, Smallest, Newest, Oldest, Name A–Z), album/folder filter chips, **persistent Seen Record** (already-sorted items never reappear!), and Undo stack.
 - **Duplicate File Finder**: Fast size + partial MD5 hash detection with one-tap "Keep Newest, Bin Others" cleanup.
 - **Empty Folders Cleaner**: Detects and removes leftover empty directories in one tap.
 - **Smart Back Navigation**: Hardware/gesture back button navigates up folders in Tree & Size Map, clears search/selection, closes overlays, and returns to Home before exiting.
